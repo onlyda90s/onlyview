@@ -61,8 +61,8 @@
     </div>
     <div class="w-full space-y-3 mb-6">
       <div class="space-y-2">
-        <input type="text" id="loginInviteCodeInput" placeholder="초대 코드 입력" class="w-full bg-white border border-gray-200 rounded-2xl p-3.5 text-center text-sm outline-none focus:ring-2 ring-theme shadow-sm font-normal">
-        <button id="enterInviteBtn" onclick="window.enterWithInviteCode()" type="button" class="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-3.5 px-4 rounded-2xl shadow-sm text-xs transition-colors cursor-pointer">초대 코드로 대시보드 보기</button>
+        <input type="text" id="loginInviteCodeInput" placeholder="코드 입력" class="w-full bg-white border border-gray-200 rounded-2xl p-3.5 text-center text-sm outline-none focus:ring-2 ring-theme shadow-sm font-normal">
+        <button id="enterInviteBtn" onclick="window.enterWithInviteCode()" type="button" class="w-full bg-gray-800 hover:bg-gray-900 text-white font-bold py-3.5 px-4 rounded-2xl shadow-sm text-xs transition-colors cursor-pointer">코드로 대시보드 보기</button>
       </div>
       <div class="relative flex py-2 items-center">
         <div class="flex-grow border-t border-gray-200"></div><span class="flex-shrink mx-3 text-gray-400 text-xs font-normal">또는</span><div class="flex-grow border-t border-gray-200"></div>
@@ -70,7 +70,7 @@
       <button id="loginBtn" onclick="window.loginWithGoogle()" type="button" class="w-full bg-theme bg-theme-hover text-white font-bold py-3.5 px-4 rounded-2xl shadow-sm flex items-center justify-center gap-2 transition-colors text-sm cursor-pointer">
         <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" class="w-5 h-5 bg-white rounded-full p-0.5">Google로 계속하기
       </button>
-      <p class="text-[11px] text-center text-gray-400 mt-3 font-normal">초대 코드 입력 시 동반자의 내역을 함께 볼 수 있어요</p>
+      <p class="text-[11px] text-center text-gray-400 mt-3 font-normal">개인 코드 또는 초대 코드로 바로 입장할 수 있어요</p>
     </div>
   </div>
 
@@ -534,6 +534,27 @@
               <button id="applyPartnerCodeBtn" class="bg-gray-800 text-white text-xs px-4 py-2.5 rounded-xl font-bold shrink-0 transition-colors hover:bg-gray-900">조회</button>
             </div>
           </div>
+
+          <!-- 개인 접속 코드 관리 카드 (신규 추가) -->
+          <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-100 space-y-3.5 md:col-span-2">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-bold text-gray-800 text-sm md:text-base">개인 접속 코드 관리 (전체 권한)</h3>
+                <p class="text-[11px] text-rose-500 font-normal mt-0.5">수정·삭제 권한이 포함되므로 타인에게 절대 공유하지 마세요.</p>
+              </div>
+            </div>
+            <div class="p-3.5 sm:p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="text-[11px] text-gray-500 font-normal">내 개인 접속 코드 (영문/숫자 4~6자리)</div>
+                <div id="myAdminCodeDisplay" class="text-lg font-mono font-bold text-gray-400 mt-0.5">미설정</div>
+              </div>
+              <div class="flex items-center gap-2 justify-end">
+                <button type="button" id="toggleRevealAdminCodeBtn" onclick="window.toggleRevealAdminCode()" class="hidden bg-white border border-gray-200 text-gray-600 text-xs px-3 py-1.5 rounded-xl hover:bg-gray-100 shadow-sm transition">코드 보기</button>
+                <button type="button" id="setAdminCodeBtn" onclick="window.setOrEditAdminCode()" class="bg-theme bg-theme-hover text-white text-xs px-3.5 py-1.5 rounded-xl font-bold shadow-sm transition">코드 설정</button>
+                <button type="button" id="removeAdminCodeBtn" onclick="window.removeAdminCode()" class="hidden bg-rose-500 hover:bg-rose-600 text-white text-xs px-3 py-1.5 rounded-xl font-bold shadow-sm transition">해제</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </main>
@@ -661,6 +682,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=20261026_clean_v6"></script>
+  <script type="module" src="js/app.js?v=20261120_admincode_v1"></script>
 </body>
 </html>
