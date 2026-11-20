@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { getAuth, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, updatePassword, unlink, signInWithEmailAndPassword, signOut, onAuthStateChanged, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -65,6 +65,11 @@ try {
 
 let myCustomCode = "";
 try { myCustomCode = localStorage.getItem('onlyview_customCode') || ""; } catch(e) {}
+
+// 개인 접속 코드 및 로그인 실패 카운터
+let myAdminCode = "";
+let isAdminCodeRevealed = false;
+let loginFailCount = 0;
 
 let currentCalDate = new Date();
 let selectedStatus = "신청", modalSelectedStatus = "신청", editSelectedStatus = "선정", editingId = null, activeColorPickerKey = null;
@@ -313,11 +318,127 @@ function updateShareSettlementUI() {
 function renderSettingsUI() {
   const codeElem = document.getElementById('myShareCode');
   if (codeElem) codeElem.innerText = myCustomCode || "------";
+  
+  // 개인 접속 코드 UI 업데이트
+  const adminCodeElem = document.getElementById('myAdminCodeDisplay');
+  const revealBtn = document.getElementById('toggleRevealAdminCodeBtn');
+  const setBtn = document.getElementById('setAdminCodeBtn');
+  const removeBtn = document.getElementById('removeAdminCodeBtn');
+
+  if (adminCodeElem) {
+    if (myAdminCode) {
+      adminCodeElem.innerText = isAdminCodeRevealed ? myAdminCode : "●".repeat(myAdminCode.length);
+      adminCodeElem.className = "text-lg font-mono font-bold text-theme mt-0.5";
+      if (revealBtn) {
+        revealBtn.classList.remove('hidden');
+        revealBtn.innerText = isAdminCodeRevealed ? "숨기기" : "코드 보기";
+      }
+      if (setBtn) setBtn.innerText = "코드 변경";
+      if (removeBtn) removeBtn.classList.remove('hidden');
+    } else {
+      adminCodeElem.innerText = "미설정";
+      adminCodeElem.className = "text-lg font-mono font-bold text-gray-400 mt-0.5";
+      revealBtn?.classList.add('hidden');
+      if (setBtn) setBtn.innerText = "코드 설정";
+      removeBtn?.classList.add('hidden');
+    }
+  }
+
   updateShareSettlementUI();
   renderStatusColorPickers();
   updateChartModeButtonsUI();
   updateDeadlineButtons();
 }
+
+window.toggleRevealAdminCode = function() {
+  isAdminCodeRevealed = !isAdminCodeRevealed;
+  renderSettingsUI();
+};
+
+window.setOrEditAdminCode = async function() {
+  if (isReadOnly || !currentUser) return alert("읽기 전용 모드에서는 설정할 수 없습니다.");
+  const rawInput = prompt("개인 접속 코드를 입력하세요 (영문 또는 숫자 4~6자리):\n※ 수정·삭제 권한이 포함되므로 타인에게 공유하지 마세요.", myAdminCode || "");
+  if (rawInput === null) return;
+  const trimmed = rawInput.trim();
+
+  if (!/^[a-zA-Z0-9]{4,6}$/.test(trimmed)) {
+    return alert("개인 코드는 공백 없이 영문 또는 숫자 4~6자리로 입력해주세요.");
+  }
+
+  try {
+    // 1. 기존 초대 코드와 중복 검사
+    const inviteSnap = await getDoc(doc(db, "userCodes", trimmed));
+    if (inviteSnap.exists()) {
+      return alert("이미 초대 코드로 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
+    }
+
+    // 2. 타인의 개인 코드와 중복 검사
+    const adminSnap = await getDoc(doc(db, "adminCodes", trimmed));
+    if (adminSnap.exists() && adminSnap.data().uid !== currentUser.uid) {
+      return alert("이미 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
+    }
+
+    // 3. Firebase Auth 계정에 이메일/비밀번호 보조 인증 연결
+    const internalEmail = `ov_${currentUser.uid.toLowerCase()}@onlyview.app`;
+    const internalPassword = `OV_Pass_${trimmed}_${currentUser.uid.slice(0, 8)}`;
+    const hasPasswordProvider = currentUser.providerData.some(p => p.providerId === 'password');
+
+    if (!hasPasswordProvider) {
+      const cred = EmailAuthProvider.credential(internalEmail, internalPassword);
+      await linkWithCredential(currentUser, cred);
+    } else {
+      await updatePassword(currentUser, internalPassword);
+    }
+
+    // 4. 이전 개인 코드 문서 삭제 및 새 코드 저장
+    if (myAdminCode && myAdminCode !== trimmed) {
+      try { await deleteDoc(doc(db, "adminCodes", myAdminCode)); } catch(e) {}
+    }
+
+    await setDoc(doc(db, "adminCodes", trimmed), {
+      uid: currentUser.uid,
+      email: internalEmail,
+      updatedAt: serverTimestamp()
+    });
+    await setDoc(doc(db, "users", currentUser.uid), { adminCode: trimmed }, { merge: true });
+
+    myAdminCode = trimmed;
+    isAdminCodeRevealed = false;
+    renderSettingsUI();
+    alert("개인 접속 코드가 설정되었습니다!\n다음부터 로그인 화면에서 해당 코드로 바로 입장할 수 있습니다.");
+  } catch (err) {
+    console.error("개인 코드 설정 오류:", err);
+    if (err.code === 'auth/requires-recent-login') {
+      return alert("보안 확인을 위해 다시 로그인한 뒤 코드를 변경해 주세요.\n(로그아웃 후 Google 로그인을 다시 진행해 주세요)");
+    }
+    alert("개인 코드 설정 실패: " + err.message);
+  }
+};
+
+window.removeAdminCode = async function() {
+  if (isReadOnly || !currentUser || !myAdminCode) return;
+  if (!confirm("설정된 개인 접속 코드를 해제하시겠습니까?\n해제 후에는 Google 로그인으로만 입장할 수 있습니다.")) return;
+
+  try {
+    await deleteDoc(doc(db, "adminCodes", myAdminCode));
+    await setDoc(doc(db, "users", currentUser.uid), { adminCode: "" }, { merge: true });
+
+    try {
+      if (currentUser.providerData.some(p => p.providerId === 'password')) {
+        await unlink(currentUser, 'password');
+      }
+    } catch (e) {
+      // 세션 경과 등으로 unlink가 보류되더라도 DB 코드가 삭제되어 코드 로그인은 즉시 차단됨
+    }
+
+    myAdminCode = "";
+    isAdminCodeRevealed = false;
+    renderSettingsUI();
+    alert("개인 접속 코드가 해제되었습니다.");
+  } catch (err) {
+    alert("개인 코드 해제 실패: " + err.message);
+  }
+};
 
 window.togglePlatformManagement = function(context) {
   if (isReadOnly) return alert("읽기 전용 모드입니다.");
@@ -501,6 +622,7 @@ async function handleUserLoggedIn(user) {
   currentUser = user;
   targetUserId = user.uid;
   isReadOnly = false;
+  loginFailCount = 0;
   
   const authSec = document.getElementById('authSection');
   const appSec = document.getElementById('appSection');
@@ -559,29 +681,77 @@ window.toggleShareSettlement = async function() {
   }
 };
 
+// 통합 코드 입장 (1순위: 개인 접속 코드 -> 2순위: 초대 코드 -> 5회 실패 시 잠금)
 window.enterWithInviteCode = async function() {
-  const codeInput = document.getElementById('loginInviteCodeInput')?.value.trim();
-  if (!codeInput) return alert("초대 코드를 입력해주세요.");
-  try {
-    if (!db) return alert("데이터베이스 연결 실패");
-    const codeSnap = await getDoc(doc(db, "userCodes", codeInput));
-    if (!codeSnap.exists()) return alert("유효하지 않은 초대 코드입니다.");
-    const codeData = codeSnap.data();
-    targetUserId = codeData.uid;
-    isSettlementShared = codeData.shareSettlement === true;
-    isReadOnly = true;
-    await loadTargetUserSettings(targetUserId);
+  if (loginFailCount >= 5) {
+    return alert("코드 입력 오류가 5회를 초과하여 잠겼습니다.\n아래 'Google로 계속하기' 버튼으로 로그인해 주세요.");
+  }
 
-    document.getElementById('authSection')?.classList.add('hidden');
-    const appSec = document.getElementById('appSection');
-    appSec?.classList.remove('hidden');
-    appSec?.classList.add('flex', 'lg:flex');
-    const userNameElem = document.getElementById('userName');
-    if (userNameElem) userNameElem.innerText = `초대 접속자 (${codeInput})`;
-    updateFormVisibility();
-    await loadCampaigns();
-    window.switchTab('dashboard', false);
-  } catch (err) { alert("코드 조회 실패: " + err.message); }
+  const codeInputEl = document.getElementById('loginInviteCodeInput');
+  const codeInput = codeInputEl?.value.trim();
+  if (!codeInput) return alert("코드를 입력해주세요.");
+
+  try {
+    if (!db || !auth) return alert("데이터베이스 연결 실패");
+
+    // 1. 개인 접속 코드(adminCodes) 먼저 확인
+    const adminSnap = await getDoc(doc(db, "adminCodes", codeInput));
+    if (adminSnap.exists()) {
+      const adminData = adminSnap.data();
+      const internalPassword = `OV_Pass_${codeInput}_${adminData.uid.slice(0, 8)}`;
+      const cred = await signInWithEmailAndPassword(auth, adminData.email, internalPassword);
+      if (cred && cred.user) {
+        loginFailCount = 0;
+        localStorage.setItem('onlyview_loginTimestamp', Date.now().toString());
+        await handleUserLoggedIn(cred.user);
+        return;
+      }
+    }
+
+    // 2. 초대 코드(userCodes) 확인
+    const codeSnap = await getDoc(doc(db, "userCodes", codeInput));
+    if (codeSnap.exists()) {
+      loginFailCount = 0;
+      const codeData = codeSnap.data();
+      targetUserId = codeData.uid;
+      isSettlementShared = codeData.shareSettlement === true;
+      isReadOnly = true;
+      await loadTargetUserSettings(targetUserId);
+
+      document.getElementById('authSection')?.classList.add('hidden');
+      const appSec = document.getElementById('appSection');
+      appSec?.classList.remove('hidden');
+      appSec?.classList.add('flex', 'lg:flex');
+      const userNameElem = document.getElementById('userName');
+      if (userNameElem) userNameElem.innerText = `초대 접속자 (${codeInput})`;
+      updateFormVisibility();
+      await loadCampaigns();
+      window.switchTab('dashboard', false);
+      return;
+    }
+
+    // 3. 일치하는 코드가 없을 경우 실패 횟수 누적
+    loginFailCount++;
+    if (loginFailCount >= 5) {
+      if (codeInputEl) {
+        codeInputEl.disabled = true;
+        codeInputEl.value = "";
+        codeInputEl.placeholder = "코드 입력 제한됨 (Google 로그인 이용)";
+        codeInputEl.classList.add('bg-gray-100', 'cursor-not-allowed');
+      }
+      const enterBtn = document.getElementById('enterInviteBtn');
+      if (enterBtn) {
+        enterBtn.disabled = true;
+        enterBtn.classList.add('opacity-40', 'cursor-not-allowed');
+      }
+      alert("코드를 5회 이상 잘못 입력하여 코드 입장이 제한되었습니다.\n아래 'Google로 계속하기' 버튼으로 로그인해 주세요.");
+    } else {
+      alert(`유효하지 않은 코드입니다. (${loginFailCount}/5회 오류)`);
+    }
+  } catch (err) {
+    console.error("코드 입장 오류:", err);
+    alert("코드 조회 실패: " + err.message);
+  }
 };
 
 window.updateCustomStatusColor = async function(key, val) {
@@ -739,6 +909,7 @@ window.switchTab = function(tabName, pushState = true) {
     window.setSettlementSubTab('report');
   } else if (tabName === 'settings') {
     document.getElementById('sectionSettings')?.classList.remove('hidden');
+    isAdminCodeRevealed = false;
     renderSettingsUI();
   }
 };
@@ -1186,7 +1357,7 @@ window.executeExcelExport = async function() {
     ['월', '완료 건수', '실수익'].forEach((t, i) => { const c = sh1.getCell(`${String.fromCharCode(66+i)}9`); c.value = t; c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLOR_PRIMARY } }; c.border = borderStyle; });
     mSum.forEach((m, i) => {
       const r = 10 + i;
-      sh1.getCell(`B${r}`).value = `${m}월`; sh1.getCell(`C${r}`).value = m.done; sh1.getCell(`C${r}`).numFmt = '#,##0"건"'; sh1.getCell(`D${r}`).value = m.revenue; sh1.getCell(`D${r}`).numFmt = '#,##0"원"';
+      sh1.getCell(`B${r}`).value = `${m.month}월`; sh1.getCell(`C${r}`).value = m.done; sh1.getCell(`C${r}`).numFmt = '#,##0"건"'; sh1.getCell(`D${r}`).value = m.revenue; sh1.getCell(`D${r}`).numFmt = '#,##0"원"';
       ['B','C','D'].forEach(c => sh1.getCell(`${c}${r}`).border = borderStyle);
     });
 
@@ -1442,16 +1613,13 @@ window.filterAndRender = function() {
       return sortAsc ? (vA < vB ? -1 : 1) : (vA > vB ? -1 : 1);
     });
   } else {
-    // 기본 스마트 정렬 (모바일 및 기본 상태)
     if (listSubTab === 'ongoing') {
-      // 진행중: 마감일 임박순 (오름차순, 미지정은 맨 뒤로)
       filtered.sort((a, b) => {
         const dateA = formatCleanDate(a.deadlineDate) || '9999-99-99';
         const dateB = formatCleanDate(b.deadlineDate) || '9999-99-99';
         return dateA.localeCompare(dateB);
       });
     } else if (listSubTab === 'submitted') {
-      // 완료됨: 방문일 최신순 (내림차순, 최근 방문이 맨 위로)
       filtered.sort((a, b) => {
         const dateA = formatCleanDate(a.visitDate || a.deadlineDate) || '0000-00-00';
         const dateB = formatCleanDate(b.visitDate || b.deadlineDate) || '0000-00-00';
@@ -2035,6 +2203,7 @@ async function fetchUserCustomCode() {
     if (uSnap.exists()) {
       const d = uSnap.data();
       if (d.customCode) { myCustomCode = d.customCode; try { localStorage.setItem('onlyview_customCode', myCustomCode); } catch(e) {} }
+      myAdminCode = d.adminCode || "";
       if (d.deadlineAlertDays) { deadlineAlertDays = d.deadlineAlertDays; try { localStorage.setItem('onlyview_deadlineAlertDays', deadlineAlertDays.toString()); } catch(e) {} }
       if (d.shareSettlement !== undefined) { isSettlementShared = d.shareSettlement === true; try { localStorage.setItem('onlyview_shareSettlement', isSettlementShared.toString()); } catch(e) {} }
       if (d.platforms && Array.isArray(d.platforms) && d.platforms.length > 0) {
@@ -2052,7 +2221,8 @@ async function fetchUserCustomCode() {
       }
     } else {
       myCustomCode = Math.floor(100000 + Math.random() * 900000).toString();
-      await setDoc(doc(db, "users", currentUser.uid), { customCode: myCustomCode, uid: currentUser.uid, shareSettlement: false, theme: 'slate', chartMode: 'default', platforms: platformList }, { merge: true });
+      myAdminCode = "";
+      await setDoc(doc(db, "users", currentUser.uid), { customCode: myCustomCode, adminCode: "", uid: currentUser.uid, shareSettlement: false, theme: 'slate', chartMode: 'default', platforms: platformList }, { merge: true });
       await setDoc(doc(db, "userCodes", myCustomCode), { uid: currentUser.uid, shareSettlement: false });
     }
     renderSettingsUI();
@@ -2146,7 +2316,7 @@ document.addEventListener("DOMContentLoaded", () => {
       await addDoc(collection(db, "campaigns"), {
         userId: currentUser.uid, storeName: document.getElementById('modalStoreName')?.value || '', platformName: document.getElementById('modalPlatformName')?.value || '개별',
         status: modalSelectedStatus, applyDate: formatCleanDate(document.getElementById('modalApplyDate')?.value || ''), deadlineDate: formatCleanDate(document.getElementById('modalDeadlineDate')?.value || ''),
-        visitDate: formatCleanDate(document.getElementById('modalVisitDate')?.value || ''), visitTime: document.getElementById('visitTime')?.value || '',
+        visitDate: formatCleanDate(document.getElementById('modalVisitDate')?.value || ''), visitTime: document.getElementById('modalVisitTime')?.value || '',
         companions: document.getElementById('modalCompanions')?.value || '', sponsoredAmount: parseCurrencyValue(document.getElementById('modalSponsoredAmount')?.value),
         paidAmount: parseCurrencyValue(document.getElementById('modalPaidAmount')?.value), revenue: parseCurrencyValue(document.getElementById('modalRevenue')?.value),
         contact: document.getElementById('modalContact')?.value || '', memo: document.getElementById('modalMemo')?.value || '', createdAt: serverTimestamp()
@@ -2203,6 +2373,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const t = newCode.trim();
     if (t.length !== 4 && t.length !== 6) return alert("공유 코드는 4자리 또는 6자리여야 합니다.");
     try {
+      // 개인 접속 코드와 중복되는지 추가 확인
+      const adminSnap = await getDoc(doc(db, "adminCodes", t));
+      if (adminSnap.exists()) return alert("개인 접속 코드로 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
+
       const snap = await getDoc(doc(db, "userCodes", t));
       if (snap.exists() && snap.data().uid !== currentUser.uid) return alert("이미 사용 중인 코드입니다.");
       if (myCustomCode && myCustomCode !== t) { try { await deleteDoc(doc(db, "userCodes", myCustomCode)); } catch(e){} }
