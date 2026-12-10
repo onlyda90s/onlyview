@@ -20,7 +20,7 @@ function syncCalendarEvent(payload) {
 // 기존에 등록된 모든 방문 일정을 한 번 자동으로 캘린더에 반영하는 함수 (제출·완료 포함)
 async function syncExistingVisitsOnce(list) {
   if (isReadOnly || !list || list.length === 0) return;
-  const syncKey = "onlyview_cal_initial_sync_v8";
+  const syncKey = "onlyview_cal_initial_sync_v10";
   if (localStorage.getItem(syncKey) === "done") return;
 
   const visitItems = list.filter(c => c.visitDate);
