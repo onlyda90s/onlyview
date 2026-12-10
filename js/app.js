@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebas
 import { getAuth, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, updatePassword, unlink, signInWithEmailAndPassword, signOut, onAuthStateChanged, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-// 구글 캘린더 자동 연동 웹훅 주소 
+// 구글 캘린더 자동 연동 웹훅 주소
 const GOOGLE_CALENDAR_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbw5DuCtyAyvHYgCsIR-GtVkEs2IvHN2-pYYBZkiHGjjo1O8EmO7fottIxhmI9ODSjxB/exec";
 
 function syncCalendarEvent(payload) {
@@ -15,6 +15,32 @@ function syncCalendarEvent(payload) {
       body: JSON.stringify(payload)
     }).catch(e => console.error("캘린더 연동 오류:", e));
   } catch (e) {}
+}
+
+// 기존에 등록된 방문 일정을 한 번 자동으로 캘린더에 반영하는 함수
+async function syncExistingVisitsOnce(list) {
+  if (isReadOnly || !list || list.length === 0) return;
+  const syncKey = "onlyview_cal_initial_sync_v2";
+  if (localStorage.getItem(syncKey) === "done") return;
+
+  const visitItems = list.filter(c => c.visitDate);
+  if (visitItems.length === 0) {
+    localStorage.setItem(syncKey, "done");
+    return;
+  }
+
+  localStorage.setItem(syncKey, "done");
+  for (const item of visitItems) {
+    syncCalendarEvent({
+      action: "upsert",
+      id: item.id,
+      storeName: item.storeName || "",
+      platformName: item.platformName || "개별",
+      visitDate: item.visitDate,
+      visitTime: item.visitTime || ""
+    });
+    await new Promise(r => setTimeout(r, 350));
+  }
 }
 
 const firebaseConfig = {
@@ -2279,6 +2305,7 @@ async function loadCampaigns() {
     }
     populateYearFilter();
     window.refreshAllViews();
+    syncExistingVisitsOnce(rawCampaignList);
   } catch (e) { console.error("데이터 로드 실패:", e); }
 }
 
