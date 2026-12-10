@@ -17,13 +17,13 @@ function syncCalendarEvent(payload) {
   } catch (e) {}
 }
 
-// 기존에 등록된 방문 일정을 한 번 자동으로 캘린더에 반영하는 함수
+// 기존에 등록된 진행 중 방문 일정을 한 번 자동으로 캘린더에 반영하는 함수
 async function syncExistingVisitsOnce(list) {
   if (isReadOnly || !list || list.length === 0) return;
-  const syncKey = "onlyview_cal_initial_sync_v3";
+  const syncKey = "onlyview_cal_initial_sync_v4";
   if (localStorage.getItem(syncKey) === "done") return;
 
-  const visitItems = list.filter(c => c.visitDate);
+  const visitItems = list.filter(c => c.visitDate && c.status !== "제출" && c.status !== "완료");
   if (visitItems.length === 0) {
     localStorage.setItem(syncKey, "done");
     return;
