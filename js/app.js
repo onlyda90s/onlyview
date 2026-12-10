@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebas
 import { getAuth, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, updatePassword, unlink, signInWithEmailAndPassword, signOut, onAuthStateChanged, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-// 구글 캘린더 자동 연동 웹훅 주소
+// 구글 캘린더 자동 연동 웹훅 주소 
 const GOOGLE_CALENDAR_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbw5DuCtyAyvHYgCsIR-GtVkEs2IvHN2-pYYBZkiHGjjo1O8EmO7fottIxhmI9ODSjxB/exec";
 
 function syncCalendarEvent(payload) {
