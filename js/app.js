@@ -2,6 +2,21 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebas
 import { getAuth, signInWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, updatePassword, unlink, signInWithEmailAndPassword, signOut, onAuthStateChanged, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { getFirestore, collection, addDoc, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, query, where, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
+// 구글 캘린더 자동 연동 웹훅 주소
+const GOOGLE_CALENDAR_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbw5DuCtyAyvHYgCsIR-GtVkEs2IvHN2-pYYBZkiHGjjo1O8EmO7fottIxhmI9ODSjxB/exec";
+
+function syncCalendarEvent(payload) {
+  if (!GOOGLE_CALENDAR_WEBHOOK_URL || !GOOGLE_CALENDAR_WEBHOOK_URL.startsWith("http")) return;
+  try {
+    fetch(GOOGLE_CALENDAR_WEBHOOK_URL, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(payload)
+    }).catch(e => console.error("캘린더 연동 오류:", e));
+  } catch (e) {}
+}
+
 const firebaseConfig = {
   apiKey: "AIzaSyBfKBcYsKume9YqbZwFGtVuFvElrfVGNzY",
   authDomain: "onlyview-2ef88.firebaseapp.com",
@@ -66,7 +81,6 @@ try {
 let myCustomCode = "";
 try { myCustomCode = localStorage.getItem('onlyview_customCode') || ""; } catch(e) {}
 
-// 개인 접속 코드 및 로그인 실패 카운터
 let myAdminCode = "";
 let isAdminCodeRevealed = false;
 let loginFailCount = 0;
@@ -319,7 +333,6 @@ function renderSettingsUI() {
   const codeElem = document.getElementById('myShareCode');
   if (codeElem) codeElem.innerText = myCustomCode || "------";
   
-  // 개인 접속 코드 UI 업데이트
   const adminCodeElem = document.getElementById('myAdminCodeDisplay');
   const revealBtn = document.getElementById('toggleRevealAdminCodeBtn');
   const setBtn = document.getElementById('setAdminCodeBtn');
@@ -366,19 +379,16 @@ window.setOrEditAdminCode = async function() {
   }
 
   try {
-    // 1. 기존 초대 코드와 중복 검사
     const inviteSnap = await getDoc(doc(db, "userCodes", trimmed));
     if (inviteSnap.exists()) {
       return alert("이미 초대 코드로 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
     }
 
-    // 2. 타인의 개인 코드와 중복 검사
     const adminSnap = await getDoc(doc(db, "adminCodes", trimmed));
     if (adminSnap.exists() && adminSnap.data().uid !== currentUser.uid) {
       return alert("이미 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
     }
 
-    // 3. Firebase Auth 계정에 이메일/비밀번호 보조 인증 연결
     const internalEmail = `ov_${currentUser.uid.toLowerCase()}@onlyview.app`;
     const internalPassword = `OV_Pass_${trimmed}_${currentUser.uid.slice(0, 8)}`;
     const hasPasswordProvider = currentUser.providerData.some(p => p.providerId === 'password');
@@ -390,7 +400,6 @@ window.setOrEditAdminCode = async function() {
       await updatePassword(currentUser, internalPassword);
     }
 
-    // 4. 이전 개인 코드 문서 삭제 및 새 코드 저장
     if (myAdminCode && myAdminCode !== trimmed) {
       try { await deleteDoc(doc(db, "adminCodes", myAdminCode)); } catch(e) {}
     }
@@ -427,9 +436,7 @@ window.removeAdminCode = async function() {
       if (currentUser.providerData.some(p => p.providerId === 'password')) {
         await unlink(currentUser, 'password');
       }
-    } catch (e) {
-      // 세션 경과 등으로 unlink가 보류되더라도 DB 코드가 삭제되어 코드 로그인은 즉시 차단됨
-    }
+    } catch (e) {}
 
     myAdminCode = "";
     isAdminCodeRevealed = false;
@@ -681,7 +688,6 @@ window.toggleShareSettlement = async function() {
   }
 };
 
-// 통합 코드 입장 (1순위: 개인 접속 코드 -> 2순위: 초대 코드 -> 5회 실패 시 잠금)
 window.enterWithInviteCode = async function() {
   if (loginFailCount >= 5) {
     return alert("코드 입력 오류가 5회를 초과하여 잠겼습니다.\n아래 'Google로 계속하기' 버튼으로 로그인해 주세요.");
@@ -694,7 +700,6 @@ window.enterWithInviteCode = async function() {
   try {
     if (!db || !auth) return alert("데이터베이스 연결 실패");
 
-    // 1. 개인 접속 코드(adminCodes) 먼저 확인
     const adminSnap = await getDoc(doc(db, "adminCodes", codeInput));
     if (adminSnap.exists()) {
       const adminData = adminSnap.data();
@@ -708,7 +713,6 @@ window.enterWithInviteCode = async function() {
       }
     }
 
-    // 2. 초대 코드(userCodes) 확인
     const codeSnap = await getDoc(doc(db, "userCodes", codeInput));
     if (codeSnap.exists()) {
       loginFailCount = 0;
@@ -730,7 +734,6 @@ window.enterWithInviteCode = async function() {
       return;
     }
 
-    // 3. 일치하는 코드가 없을 경우 실패 횟수 누적
     loginFailCount++;
     if (loginFailCount >= 5) {
       if (codeInputEl) {
@@ -1151,33 +1154,62 @@ window.saveAllBatchEdits = async function() {
   rawCampaignList.forEach(item => {
     const sEl = document.getElementById(`batch_store_${item.id}`);
     if (!sEl) return;
+    const updatedStore = sEl.value || '';
+    const updatedPlatform = document.getElementById(`batch_platform_${item.id}`)?.value || '개별';
+    const updatedVisitDate = formatCleanDate(document.getElementById(`batch_visitDate_${item.id}`)?.value || '');
+    const updatedVisitTime = document.getElementById(`batch_visitTime_${item.id}`)?.value || '';
+
     promises.push(updateDoc(doc(db, "campaigns", item.id), {
-      storeName: sEl.value || '',
+      storeName: updatedStore,
       status: document.getElementById(`batch_status_${item.id}`)?.value || '선정',
-      platformName: document.getElementById(`batch_platform_${item.id}`)?.value || '개별',
-      visitDate: formatCleanDate(document.getElementById(`batch_visitDate_${item.id}`)?.value || ''),
-      visitTime: document.getElementById(`batch_visitTime_${item.id}`)?.value || '',
+      platformName: updatedPlatform,
+      visitDate: updatedVisitDate,
+      visitTime: updatedVisitTime,
       deadlineDate: formatCleanDate(document.getElementById(`batch_deadlineDate_${item.id}`)?.value || ''),
       sponsoredAmount: parseCurrencyValue(document.getElementById(`batch_sponsored_${item.id}`)?.value),
       paidAmount: parseCurrencyValue(document.getElementById(`batch_paid_${item.id}`)?.value)
+    }).then(() => {
+      syncCalendarEvent({
+        action: "upsert",
+        id: item.id,
+        storeName: updatedStore,
+        platformName: updatedPlatform,
+        visitDate: updatedVisitDate,
+        visitTime: updatedVisitTime
+      });
     }));
   });
   newBatchRows.forEach((row, idx) => {
     const sVal = document.getElementById(`new_batch_store_${idx}`)?.value || row.storeName || '';
     if (sVal && sVal.trim()) {
+      const newPlat = document.getElementById(`new_batch_platform_${idx}`)?.value || row.platformName || '개별';
+      const newVDate = formatCleanDate(document.getElementById(`new_batch_visitDate_${idx}`)?.value || row.visitDate || '');
+      const newVTime = document.getElementById(`new_batch_visitTime_${idx}`)?.value || '';
+
       promises.push(addDoc(collection(db, "campaigns"), {
         userId: currentUser.uid,
         storeName: sVal.trim(),
         status: document.getElementById(`new_batch_status_${idx}`)?.value || row.status || '선정',
-        platformName: document.getElementById(`new_batch_platform_${idx}`)?.value || row.platformName || '개별',
+        platformName: newPlat,
         applyDate: formatCleanDate(new Date().toISOString().slice(0, 10)),
-        visitDate: formatCleanDate(document.getElementById(`new_batch_visitDate_${idx}`)?.value || row.visitDate || ''),
-        visitTime: document.getElementById(`new_batch_visitTime_${idx}`)?.value || '',
+        visitDate: newVDate,
+        visitTime: newVTime,
         deadlineDate: formatCleanDate(document.getElementById(`new_batch_deadlineDate_${idx}`)?.value || row.deadlineDate || ''),
         sponsoredAmount: parseCurrencyValue(document.getElementById(`new_batch_sponsored_${idx}`)?.value || row.sponsoredAmount),
         paidAmount: parseCurrencyValue(document.getElementById(`new_batch_paid_${idx}`)?.value || row.paidAmount),
         revenue: 0,
         createdAt: serverTimestamp()
+      }).then((docRef) => {
+        if (newVDate) {
+          syncCalendarEvent({
+            action: "upsert",
+            id: docRef.id,
+            storeName: sVal.trim(),
+            platformName: newPlat,
+            visitDate: newVDate,
+            visitTime: newVTime
+          });
+        }
       }));
     }
   });
@@ -1207,6 +1239,7 @@ window.deleteCampaign = async function(id) {
   if (!confirm("정말 이 체험단 항목을 삭제하시겠습니까?")) return;
   try {
     await deleteDoc(doc(db, "campaigns", id));
+    syncCalendarEvent({ action: "delete", id: id });
     alert("삭제되었습니다.");
     window.closeModal('editModal');
     window.closeModal('dayModal');
@@ -1605,7 +1638,6 @@ window.filterAndRender = function() {
     return mName && mStatus && mY && mM;
   });
 
-  // 정렬 적용 (수동 정렬 또는 기본 스마트 정렬)
   if (sortColumn !== 'none') {
     filtered.sort((a, b) => {
       let vA = a[sortColumn] || '', vB = b[sortColumn] || '';
@@ -2297,14 +2329,31 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     if (isReadOnly || !currentUser) return alert("읽기 전용 모드입니다.");
     try {
-      await addDoc(collection(db, "campaigns"), {
-        userId: currentUser.uid, storeName: document.getElementById('storeName')?.value || '', platformName: document.getElementById('platformName')?.value || '개별',
+      const storeVal = document.getElementById('storeName')?.value || '';
+      const platVal = document.getElementById('platformName')?.value || '개별';
+      const vDateVal = formatCleanDate(document.getElementById('visitDate')?.value || '');
+      const vTimeVal = document.getElementById('visitTime')?.value || '';
+
+      const docRef = await addDoc(collection(db, "campaigns"), {
+        userId: currentUser.uid, storeName: storeVal, platformName: platVal,
         status: selectedStatus, applyDate: formatCleanDate(document.getElementById('applyDate')?.value || ''), deadlineDate: formatCleanDate(document.getElementById('deadlineDate')?.value || ''),
-        visitDate: formatCleanDate(document.getElementById('visitDate')?.value || ''), visitTime: document.getElementById('visitTime')?.value || '',
+        visitDate: vDateVal, visitTime: vTimeVal,
         companions: document.getElementById('companions')?.value || '', sponsoredAmount: parseCurrencyValue(document.getElementById('sponsoredAmount')?.value),
         paidAmount: parseCurrencyValue(document.getElementById('paidAmount')?.value), revenue: parseCurrencyValue(document.getElementById('revenue')?.value),
         contact: document.getElementById('contact')?.value || '', memo: document.getElementById('memo')?.value || '', createdAt: serverTimestamp()
       });
+
+      if (vDateVal) {
+        syncCalendarEvent({
+          action: "upsert",
+          id: docRef.id,
+          storeName: storeVal,
+          platformName: platVal,
+          visitDate: vDateVal,
+          visitTime: vTimeVal
+        });
+      }
+
       alert('등록되었습니다!'); document.getElementById('campaignForm')?.reset(); window.setStatusBtn('신청'); window.selectPlatformChip('개별', 'form'); loadCampaigns();
     } catch (err) { alert(err.message); }
   });
@@ -2313,14 +2362,31 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     if (isReadOnly || !currentUser) return alert("읽기 전용 모드입니다.");
     try {
-      await addDoc(collection(db, "campaigns"), {
-        userId: currentUser.uid, storeName: document.getElementById('modalStoreName')?.value || '', platformName: document.getElementById('modalPlatformName')?.value || '개별',
+      const mStoreVal = document.getElementById('modalStoreName')?.value || '';
+      const mPlatVal = document.getElementById('modalPlatformName')?.value || '개별';
+      const mVDateVal = formatCleanDate(document.getElementById('modalVisitDate')?.value || '');
+      const mVTimeVal = document.getElementById('modalVisitTime')?.value || '';
+
+      const docRef = await addDoc(collection(db, "campaigns"), {
+        userId: currentUser.uid, storeName: mStoreVal, platformName: mPlatVal,
         status: modalSelectedStatus, applyDate: formatCleanDate(document.getElementById('modalApplyDate')?.value || ''), deadlineDate: formatCleanDate(document.getElementById('modalDeadlineDate')?.value || ''),
-        visitDate: formatCleanDate(document.getElementById('modalVisitDate')?.value || ''), visitTime: document.getElementById('modalVisitTime')?.value || '',
+        visitDate: mVDateVal, visitTime: mVTimeVal,
         companions: document.getElementById('modalCompanions')?.value || '', sponsoredAmount: parseCurrencyValue(document.getElementById('modalSponsoredAmount')?.value),
         paidAmount: parseCurrencyValue(document.getElementById('modalPaidAmount')?.value), revenue: parseCurrencyValue(document.getElementById('modalRevenue')?.value),
         contact: document.getElementById('modalContact')?.value || '', memo: document.getElementById('modalMemo')?.value || '', createdAt: serverTimestamp()
       });
+
+      if (mVDateVal) {
+        syncCalendarEvent({
+          action: "upsert",
+          id: docRef.id,
+          storeName: mStoreVal,
+          platformName: mPlatVal,
+          visitDate: mVDateVal,
+          visitTime: mVTimeVal
+        });
+      }
+
       alert('등록되었습니다!'); window.closeModal('dashRegisterModal'); loadCampaigns();
     } catch (err) { alert(err.message); }
   });
@@ -2329,27 +2395,42 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     if (isReadOnly || !currentUser) return;
     try {
+      const eStoreVal = document.getElementById('editStoreName')?.value || '';
+      const ePlatVal = document.getElementById('editPlatformName')?.value || '개별';
+      const eVDateVal = formatCleanDate(document.getElementById('editVisitDate')?.value || '');
+      const eVTimeVal = document.getElementById('editVisitTime')?.value || '';
+
       if (editingId) {
         await updateDoc(doc(db, "campaigns", editingId), {
-          storeName: document.getElementById('editStoreName')?.value || '', platformName: document.getElementById('editPlatformName')?.value || '개별',
+          storeName: eStoreVal, platformName: ePlatVal,
           status: editSelectedStatus, deadlineDate: formatCleanDate(document.getElementById('editDeadlineDate')?.value || ''),
-          visitDate: formatCleanDate(document.getElementById('editVisitDate')?.value || ''), visitTime: document.getElementById('editVisitTime')?.value || '',
+          visitDate: eVDateVal, visitTime: eVTimeVal,
           companions: document.getElementById('editCompanions')?.value || '',
           sponsoredAmount: parseCurrencyValue(document.getElementById('editSponsoredAmount')?.value),
           paidAmount: parseCurrencyValue(document.getElementById('editPaidAmount')?.value), revenue: parseCurrencyValue(document.getElementById('editRevenue')?.value),
           contact: document.getElementById('editContact')?.value || '', memo: document.getElementById('editMemo')?.value || '',
         });
+
+        syncCalendarEvent({
+          action: "upsert",
+          id: editingId,
+          storeName: eStoreVal,
+          platformName: ePlatVal,
+          visitDate: eVDateVal,
+          visitTime: eVTimeVal
+        });
+
         alert('수정 저장되었습니다!');
       } else {
-        await addDoc(collection(db, "campaigns"), {
+        const docRef = await addDoc(collection(db, "campaigns"), {
           userId: currentUser.uid,
-          storeName: document.getElementById('editStoreName')?.value || '',
-          platformName: document.getElementById('editPlatformName')?.value || '개별',
+          storeName: eStoreVal,
+          platformName: ePlatVal,
           status: editSelectedStatus,
           applyDate: formatCleanDate(new Date().toISOString().slice(0, 10)),
           deadlineDate: formatCleanDate(document.getElementById('editDeadlineDate')?.value || ''),
-          visitDate: formatCleanDate(document.getElementById('editVisitDate')?.value || ''),
-          visitTime: document.getElementById('editVisitTime')?.value || '',
+          visitDate: eVDateVal,
+          visitTime: eVTimeVal,
           companions: document.getElementById('editCompanions')?.value || '',
           sponsoredAmount: parseCurrencyValue(document.getElementById('editSponsoredAmount')?.value),
           paidAmount: parseCurrencyValue(document.getElementById('editPaidAmount')?.value),
@@ -2358,6 +2439,18 @@ document.addEventListener("DOMContentLoaded", () => {
           memo: document.getElementById('editMemo')?.value || '',
           createdAt: serverTimestamp()
         });
+
+        if (eVDateVal) {
+          syncCalendarEvent({
+            action: "upsert",
+            id: docRef.id,
+            storeName: eStoreVal,
+            platformName: ePlatVal,
+            visitDate: eVDateVal,
+            visitTime: eVTimeVal
+          });
+        }
+
         alert('등록되었습니다!');
       }
       window.closeModal('editModal');
@@ -2373,7 +2466,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const t = newCode.trim();
     if (t.length !== 4 && t.length !== 6) return alert("공유 코드는 4자리 또는 6자리여야 합니다.");
     try {
-      // 개인 접속 코드와 중복되는지 추가 확인
       const adminSnap = await getDoc(doc(db, "adminCodes", t));
       if (adminSnap.exists()) return alert("개인 접속 코드로 사용 중인 코드입니다. 다른 코드를 입력해주세요.");
 
